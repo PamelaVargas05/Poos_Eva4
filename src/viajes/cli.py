@@ -45,12 +45,11 @@ class ViajesConsole:
 
     def run(self) -> int:
         verify_tables()
-        self._output("Viajes Aventura")
         while True:
             user = self._auth.current_user
             if user is None:
-                self._output("\n1) Iniciar sesión  2) Registrar usuario  0) Salir")
-                choice = self._input("Opción: ").strip()
+                self._show_guest_menu()
+                choice = self._input("Seleccione una opción: ").strip()
                 if choice == "0":
                     return 0
                 try:
@@ -69,7 +68,7 @@ class ViajesConsole:
                 continue
 
             self._show_authenticated_menu(user.role)
-            choice = self._input("Opción: ").strip()
+            choice = self._input("Seleccione una opción: ").strip()
             if choice == "0":
                 self._auth.logout()
                 self._output("Sesión cerrada.")
@@ -82,6 +81,31 @@ class ViajesConsole:
                 self._output("No se pudo completar la operación de persistencia.")
             except RuntimeError:
                 self._output("Se detectó un estado de datos no válido.")
+
+    def _show_menu_header(self) -> None:
+        title = "SISTEMA DE GESTIÓN DE VIAJES DE AVENTURA"
+        border = "+" + "=" * 68 + "+"
+        self._output("")
+        self._output(border)
+        self._output(f"| {title.center(66)} |")
+        self._output(border)
+
+    def _show_menu_section(self, title: str, *options: str) -> None:
+        self._output("")
+        self._output(f"[ {title} ]")
+        self._output("-" * 50)
+        for option in options:
+            self._output(f"  {option}")
+
+    def _show_guest_menu(self) -> None:
+        self._show_menu_header()
+        self._show_menu_section(
+            "CUENTA Y ACCESO",
+            "1) Iniciar sesión",
+            "2) Registrar usuario",
+        )
+        self._show_menu_section("SISTEMA", "0) Salir")
+        self._output("=" * 50)
 
     def _login(self) -> None:
         email = self._input("Correo: ")
@@ -100,20 +124,42 @@ class ViajesConsole:
         self._output(f"Cuenta creada (ID {user.user_id}). Inicie sesión.")
 
     def _show_authenticated_menu(self, role: str) -> None:
-        self._output("\n1) Consultar destinos  2) Consultar paquetes")
-        self._output("3) Reservar paquete  4) Mis reservas")
-        self._output("5) Cancelar una de mis reservas")
+        self._show_menu_header()
+        self._show_menu_section(
+            "DESTINOS Y EXPLORACIÓN",
+            "1) Consultar destinos",
+        )
+        self._show_menu_section(
+            "PAQUETES DE AVENTURA",
+            "2) Consultar paquetes",
+        )
+        self._show_menu_section(
+            "RESERVAS DE VIAJE",
+            "3) Reservar paquete",
+            "4) Mis reservas",
+            "5) Cancelar una de mis reservas",
+        )
         if role == "admin":
-            self._output(
-                "6) Crear destino  7) Modificar destino  8) Eliminar destino"
+            self._show_menu_section(
+                "GESTIÓN DE DESTINOS",
+                "6) Crear destino",
+                "7) Modificar destino",
+                "8) Eliminar destino",
             )
-            self._output(
-                "9) Crear paquete  10) Modificar paquete  11) Eliminar paquete"
+            self._show_menu_section(
+                "GESTIÓN DE PAQUETES",
+                "9) Crear paquete",
+                "10) Modificar paquete",
+                "11) Eliminar paquete",
             )
-            self._output(
-                "12) Todas las reservas  13) Cambiar estado  14) Consultar usuarios"
+            self._show_menu_section(
+                "ADMINISTRACIÓN DE RESERVAS",
+                "12) Todas las reservas",
+                "13) Cambiar estado",
             )
-        self._output("0) Cerrar sesión")
+            self._show_menu_section("GESTIÓN DE USUARIOS", "14) Consultar usuarios")
+        self._show_menu_section("SESIÓN", "0) Cerrar sesión")
+        self._output("=" * 50)
 
     def _dispatch(self, choice: str, user_id: int | None) -> None:
         actions: dict[str, Callable[[], None]] = {

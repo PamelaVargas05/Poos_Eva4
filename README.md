@@ -4,11 +4,11 @@ Aplicación académica de gestión de destinos, paquetes turísticos, usuarios y
 
 ## Estado
 
-La implementación incluye dominio turístico, esquema/DAO MariaDB, autenticación con hash, control de roles y menú de consola. En MariaDB se probaron la conexión, la inicialización de las cinco tablas, CRUD, autenticación, roles, reservas, disponibilidad, cancelaciones y una carrera controlada por el último cupo. La suite completa, ejecutada con la integración habilitada, aprobó 45 pruebas: 4 de integración MariaDB y las restantes unitarias/simuladas. Los datos temporales se limpiaron mediante sus identificadores exactos.
+La aplicación incluye dominio turístico, esquema/DAO MariaDB, autenticación con hash, control de roles y menú de consola. El esquema prepara las cinco tablas relacionadas. La carga opcional de `src/viajes/persistence/seed_demo.py` agrega destinos, paquetes, cuentas y reservas de demostración en una transacción; es repetible, no borra registros y no se ejecuta al iniciar la aplicación.
+
+Las contraseñas de las cuentas demo se solicitan de forma interactiva al cargar por primera vez las cuentas faltantes, se almacenan con el hash PBKDF2-HMAC existente y no se incluyen en el código ni en Git. La inicialización del esquema y la carga demo son comandos independientes.
 
 La implementación previa de EcoTech sigue separada: `src/main.py`, `src/domain/` y los DAO SQLite no se usan como entrada de Viajes Aventura y no fueron modificados.
-
-Se ejecutó el punto de entrada para revisar el menú inicial. Los flujos de cliente y administrador se ejercitaron con entradas controladas; no se completó una demostración autenticada en terminal real, porque `getpass` no funciona correctamente al alimentar la aplicación mediante entrada redirigida.
 
 ## Componentes
 
@@ -30,7 +30,7 @@ Modelo relacional y relaciones: [docs/database_model.md](docs/database_model.md)
 
 ## Configuración
 
-Se conserva la configuración existente: host `127.0.0.1`, puerto `3307`, base `viajes_aventura`, charset `utf8mb4` y collation `utf8mb4_unicode_ci`. La conexión requiere `VIAJES_DB_USER` y `VIAJES_DB_PASSWORD` en el entorno o en `.env` local. El archivo `.env` no debe incluirse en Git ni compartirse; no se debe poner una contraseña en el código. No se muestra aquí ningún secreto.
+Se conserva la configuración existente: host `127.0.0.1`, puerto `3307`, base `viajes_aventura`, charset `utf8mb4` y collation `utf8mb4_unicode_ci`. La conexión requiere `VIAJES_DB_USER` y `VIAJES_DB_PASSWORD` en el entorno o en `.env` local. El archivo `.env` está ignorado por Git; no lo compartas ni incluyas contraseñas en el código.
 
 Se requiere Python 3.10 o superior. `requirements.txt` declara las dependencias necesarias (`mysql-connector-python` y `python-dotenv`). La cuenta requiere permisos DML (`SELECT`, `INSERT`, `UPDATE`, `DELETE`) para operar. El permiso `CREATE` se necesita al inicializar el esquema.
 
@@ -43,13 +43,13 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Configura las credenciales locales. Si aún no tienes un `.env`, puedes copiar la plantilla y reemplazar sus placeholders localmente. No sobrescribas un `.env` existente ni lo agregues a Git:
+Configura MariaDB/MySQL para que escuche en `127.0.0.1:3307` y crea una cuenta con permisos sobre `viajes_aventura`. Configura las credenciales localmente. Si aún no tienes un `.env`, copia la plantilla y reemplaza los placeholders solo en ese archivo local. No sobrescribas un `.env` existente ni lo agregues a Git:
 
 ```powershell
 if (!(Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-La base `viajes_aventura` ya existe en el entorno configurado, por lo que normalmente no necesitas crearla. El siguiente comando es opcional, solo si la base no existe, y puede requerir privilegios `CREATE DATABASE`:
+Si la base `viajes_aventura` aún no existe, créala con el siguiente comando. Es opcional cuando ya está creada y puede requerir privilegios `CREATE DATABASE`:
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m src.persistence.create_viajes_db
@@ -61,7 +61,13 @@ Inicializa idempotentemente las cinco tablas de Viajes Aventura. Este comando re
 .\.venv\Scripts\python.exe -B -m src.viajes.persistence.schema
 ```
 
-Si todavía no existe un administrador, crea la única cuenta inicial. La contraseña se solicita sin mostrarla; ejecuta este comando en una terminal interactiva:
+Carga los datos de demostración en un paso separado. La primera vez, el comando solicita dos contraseñas de forma oculta: una para el administrador y otra compartida por los clientes demo. Confirma ambas en la terminal. Si las cuentas ya existen, sus credenciales y datos se conservan; las siguientes ejecuciones no crean duplicados:
+
+```powershell
+.\.venv\Scripts\python.exe -B -m src.viajes.persistence.seed_demo
+```
+
+La cuenta administradora demo es `admin.demo@viajesaventura.local`. Si prefieres crear un administrador propio antes de cargar los datos demo, utiliza el bootstrap; requiere que aún no exista un administrador y solicita la contraseña de forma oculta:
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m src.viajes_main --bootstrap-admin
@@ -75,7 +81,7 @@ Inicia la aplicación:
 
 La aplicación normal solo verifica que el esquema exista, por lo que su cuenta operativa no necesita privilegios DDL permanentes. Si no tiene permiso para inicializar tablas, debe hacerlo una cuenta autorizada. El bootstrap solo funciona si aún no existe un administrador. Solo el administrador puede gestionar destinos/paquetes y consultar usuarios/todas las reservas; el registro normal crea clientes.
 
-Para registrar e iniciar sesión como cliente, ejecutar el menú normal. Los paquetes requieren al menos un destino y reservas futuras solo se confirman si hay cupos disponibles.
+Para iniciar sesión como cliente demo, usa `cliente01@viajesaventura.local` (o `cliente02` a `cliente05`) y la contraseña de clientes que elegiste al cargar los datos. No hay contraseñas predeterminadas en el repositorio. Los paquetes requieren al menos un destino y las reservas futuras solo se confirman si hay cupos disponibles.
 
 ## Pruebas
 
@@ -83,7 +89,7 @@ Para registrar e iniciar sesión como cliente, ejecutar el menú normal. Los paq
 .\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
 ```
 
-Las pruebas unitarias/simuladas no usan WampServer, credenciales reales ni modifican bases de datos. Se mantienen las seis pruebas de `tests/test_viajes_persistence.py` y las pruebas previas de EcoTech. La integración MariaDB se habilita explícitamente y usa filas de prueba aisladas.
+Las pruebas unitarias/simuladas no usan WampServer, credenciales reales ni modifican bases de datos. Se mantienen las pruebas previas de EcoTech. La integración MariaDB se habilita explícitamente y usa filas de prueba aisladas.
 
 Las cuatro pruebas MariaDB son optativas por defecto. Para ejecutar la suite completa, incluidas las pruebas de integración (requiere MariaDB y credenciales locales), desde PowerShell:
 
@@ -92,7 +98,7 @@ $env:VIAJES_RUN_INTEGRATION_TESTS = '1'
 .\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
 ```
 
-Esta ejecución aprobó 45 pruebas, incluidas cuatro integraciones MariaDB. Se verificaron conexión, esquema, CRUD, autenticación, roles, ciclo de reservas y concurrencia del último cupo; las filas de prueba se limpiaron por sus IDs exactos.
+Las pruebas de integración verifican conexión, esquema, CRUD, autenticación, roles, ciclo de reservas y concurrencia del último cupo; sus filas de prueba se limpian por sus identificadores exactos. La carga demo se ejecuta por separado y sus registros permanecen en la base hasta que se gestionen desde la aplicación.
 
 ## Documentación de evaluación
 
