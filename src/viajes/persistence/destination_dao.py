@@ -1,24 +1,25 @@
 """Operaciones CRUD de destinos."""
 
-from typing import Callable
-
-import mysql.connector
-from mysql.connector.connection import MySQLConnection
-
 from src.persistence.viajes_connection import get_connection
 from src.viajes.domain import Destination
 from src.viajes.errors import DuplicateRecordError, NotFoundError
-from ._common import database_cursor, rollback
+from ._common import (
+    ConnectionFactory,
+    DatabaseRow,
+    INTEGRITY_ERRORS,
+    database_cursor,
+    rollback,
+)
 
 
 class DestinationDAO:
     def __init__(
-        self, connection_factory: Callable[[], MySQLConnection] = get_connection
+        self, connection_factory: ConnectionFactory = get_connection
     ) -> None:
         self._connection_factory = connection_factory
 
     @staticmethod
-    def _from_row(row: dict[str, object]) -> Destination:
+    def _from_row(row: DatabaseRow) -> Destination:
         return Destination(
             name=str(row["name"]),
             country=str(row["country"]),
@@ -39,7 +40,7 @@ class DestinationDAO:
                 )
                 destination_id = int(cursor.lastrowid)
                 connection.commit()
-            except mysql.connector.IntegrityError as error:
+            except INTEGRITY_ERRORS as error:
                 rollback(connection)
                 raise DuplicateRecordError(
                     "Ya existe un destino con ese nombre y país."
@@ -89,7 +90,7 @@ class DestinationDAO:
                     if cursor.fetchone() is None:
                         raise NotFoundError("No se encontró el destino solicitado.")
                 connection.commit()
-            except mysql.connector.IntegrityError as error:
+            except INTEGRITY_ERRORS as error:
                 rollback(connection)
                 raise DuplicateRecordError(
                     "Ya existe un destino con ese nombre y país."
@@ -109,7 +110,7 @@ class DestinationDAO:
                 if cursor.rowcount == 0:
                     raise NotFoundError("No se encontró el destino solicitado.")
                 connection.commit()
-            except mysql.connector.IntegrityError as error:
+            except INTEGRITY_ERRORS as error:
                 rollback(connection)
                 raise ValueError(
                     "No se puede eliminar un destino asociado a paquetes."

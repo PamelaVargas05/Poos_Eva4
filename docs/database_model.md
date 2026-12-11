@@ -1,22 +1,30 @@
-# Modelo relacional — Viajes Aventura
+# Modelo de datos — Viajes Aventura
 
-## Motor y creación
+## Motores
 
-La aplicación de Viajes Aventura utiliza MariaDB/InnoDB en la base existente `viajes_aventura`, host `127.0.0.1`, puerto `3307`, codificación `utf8mb4` y collation `utf8mb4_unicode_ci`. `src/viajes/persistence/schema.py` crea cinco tablas con `CREATE TABLE IF NOT EXISTS`; no elimina, vacía ni recrea la base. El inicializador previo `src/persistence/create_viajes_db.py` mantiene su comportamiento de crear solo la base.
+La aplicación soporta MariaDB/InnoDB (predeterminado) y SQLite mediante `VIAJES_DB_ENGINE`. Ambos crean las mismas cinco tablas y restricciones funcionales con `CREATE TABLE IF NOT EXISTS`.
 
-## Entidades y restricciones
+| Dato lógico | MariaDB | SQLite |
+|---|---|---|
+| Identificadores | `BIGINT UNSIGNED AUTO_INCREMENT` | `INTEGER PRIMARY KEY AUTOINCREMENT` |
+| Fechas | `DATE` | Texto ISO `YYYY-MM-DD` |
+| Fecha/hora de reserva | `TIMESTAMP` | Texto ISO con valor predeterminado `CURRENT_TIMESTAMP` |
+| Importes | `DECIMAL(12,2)` / `DECIMAL(14,2)` | Texto decimal exacto, transformado a `Decimal` en dominio |
+| Integridad | InnoDB, claves foráneas, checks e índices | Foreign keys habilitadas por conexión, checks e índices |
+
+SQLite guarda su archivo en `VIAJES_SQLITE_PATH` (por defecto `data/viajes_aventura.db`) y crea automáticamente sus directorios. MariaDB usa `VIAJES_DB_HOST`, `VIAJES_DB_PORT`, `VIAJES_DB_NAME`, `VIAJES_DB_USER` y `VIAJES_DB_PASSWORD`.
+
+## Tablas y restricciones
 
 | Tabla | Columnas principales | Integridad |
 |---|---|---|
-| `users` | `user_id BIGINT UNSIGNED` PK; `full_name VARCHAR(120)`; `email VARCHAR(254)`; `password_hash VARCHAR(255)`; `role VARCHAR(20)`; `created_at TIMESTAMP` | Correo único; nombre no vacío; rol `customer` o `admin`; nunca se almacena contraseña en claro. |
-| `destinations` | `destination_id BIGINT UNSIGNED` PK; `name VARCHAR(120)`; `country VARCHAR(100)`; `description TEXT` | Nombre y país únicos en conjunto; nombre y país obligatorios. |
-| `travel_packages` | `package_id BIGINT UNSIGNED` PK; `name VARCHAR(160)`; `description TEXT`; `start_date DATE`; `end_date DATE`; `unit_price DECIMAL(12,2)`; `available_slots INT UNSIGNED` | Inicio y término obligatorios; término no anterior al inicio; precio positivo; disponibilidad no negativa. |
-| `package_destinations` | `package_id`, `destination_id` | PK compuesta; FK al paquete con `ON DELETE CASCADE`; FK al destino con `ON DELETE RESTRICT`; evita pares repetidos. |
-| `reservations` | `reservation_id BIGINT UNSIGNED` PK; `user_id`, `package_id`; `booked_at TIMESTAMP`; `travelers INT UNSIGNED`; `unit_price DECIMAL(12,2)`; `total_price DECIMAL(14,2)`; `status VARCHAR(20)` | FK de usuario y paquete con `ON DELETE RESTRICT`; viajeros y precios positivos; estado `confirmed` o `cancelled`; índices para consultas por usuario y paquete/estado. |
+| `users` | `user_id`; `full_name`; `email`; `password_hash`; `role`; `created_at` | Correo único; nombre obligatorio; rol `customer` o `admin`; nunca almacena contraseñas en claro. |
+| `destinations` | `destination_id`; `name`; `country`; `description` | Nombre/país únicos en conjunto y obligatorios. |
+| `travel_packages` | `package_id`; `name`; `description`; `start_date`; `end_date`; `unit_price`; `available_slots` | Término no anterior al inicio; precio positivo; disponibilidad no negativa. |
+| `package_destinations` | `package_id`; `destination_id` | PK compuesta; FK al paquete con `ON DELETE CASCADE`; FK al destino con `ON DELETE RESTRICT`. |
+| `reservations` | `reservation_id`; `user_id`; `package_id`; `booked_at`; `travelers`; `unit_price`; `total_price`; `status` | FKs a usuario y paquete con `ON DELETE RESTRICT`; viajeros/precios positivos; estado `confirmed` o `cancelled`; índices de consulta. |
 
-`package_destinations` representa la relación N:M: un paquete debe incluir uno o más destinos y un destino puede pertenecer a varios paquetes. Cada reserva se asocia a exactamente un usuario y un paquete. Las eliminaciones con relaciones activas se rechazan para preservar el historial.
-
-## Relaciones
+`package_destinations` representa la relación N:M: cada paquete requiere destinos y un destino puede pertenecer a varios paquetes. Cada reserva se asocia a exactamente un usuario y un paquete.
 
 ```mermaid
 erDiagram
@@ -26,14 +34,10 @@ erDiagram
     DESTINATIONS ||--o{ PACKAGE_DESTINATIONS : pertenece
 ```
 
-Los DAO de paquetes guardan el registro y sus destinos en una transacción. Las reservas bloquean la fila del paquete (`FOR UPDATE`), verifican su fecha y disponibilidad, descuentan los viajeros e insertan el precio unitario y total en una transacción; la cancelación repone la disponibilidad.
+## Consistencia de cupos y precios
 
-## Supuestos y estado
+El dominio centraliza el total en `TravelPackage.calculate_total()` y mantiene los importes como `Decimal`. Los DAO conservan una instantánea del precio por persona al reservar. MariaDB bloquea la fila del paquete con `FOR UPDATE`; SQLite inicia las transacciones de escritura con `BEGIN IMMEDIATE` y espera con `busy_timeout`. En ambos, el descuento y la inserción de reserva son atómicos; una cancelación repone cupos una vez y una reactivación vuelve a validar capacidad.
 
-- `available_slots` representa los cupos que quedan disponibles; se reduce al confirmar una reserva y se repone al cancelarla.
-- El precio de reserva es una instantánea del precio por persona vigente al reservar; `TravelPackage.calculate_total()` es la única regla de cálculo de importes.
-- Los días de duración se calculan inclusivamente entre las dos fechas.
-- El esquema es idempotente para tablas ausentes. `CREATE TABLE IF NOT EXISTS` no migra tablas antiguas si tuvieran una estructura distinta; revisar cualquier discrepancia antes de operar sobre tablas ya existentes.
-- La inicialización real se ejecutó correctamente. Se verificaron las cinco tablas InnoDB con collation `utf8mb4_unicode_ci`, las cuatro FKs y sus reglas, índices y once checks. La prueba integrada CRUD/auth/reservas pasó y limpió los registros aislados creados por ella.
+Los esquemas son idempotentes para tablas ausentes, pero `IF NOT EXISTS` no migra una tabla ya existente con estructura incompatible. Revisar cualquier discrepancia antes de operar sobre una base existente.
 
-La integración MariaDB y la suite completa se ejecutaron: 45 pruebas aprobadas, incluidas cuatro integraciones. Una de ellas sincroniza dos conexiones independientes contra el último cupo y confirma que solo una reserva se confirma, la disponibilidad no queda negativa y el total reservado más los cupos disponibles sigue siendo consistente. El esquema EcoTech anterior pertenece al prototipo SQLite y permanece separado; no se modificaron sus tablas ni sus archivos de datos.
+Las pruebas SQLite ejercitan esquema, DAO, autenticación, seed, rollback y concurrencia con archivos temporales. Las pruebas MariaDB solo usan una base de pruebas dedicada (`VIAJES_TEST_DB_NAME`, sufijo `_test`); el resultado de integración debe reportarse como omitido/no verificado cuando no se ejecuta en un servidor real.

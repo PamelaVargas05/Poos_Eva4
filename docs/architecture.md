@@ -1,32 +1,30 @@
 # Arquitectura — Viajes Aventura
 
-## Capas actuales
+## Capas
 
-- `src/viajes/domain/`: `User`, `Destination`, `TravelPackage`, `Reservation` y validaciones. No ejecuta SQL.
-- `src/viajes/persistence/`: esquema idempotente y DAO especializados para destinos, paquetes, usuarios y reservas; consultas parametrizadas.
-- `src/viajes/auth.py`: hash/verificación de contraseñas, registro, inicio/cierre de sesión y control de rol.
-- `src/viajes/cli.py`: interfaz de consola con acciones de cliente y administrador.
-- `src/viajes_main.py`: punto de entrada separado para Viajes Aventura.
-- `src/persistence/viajes_connection.py`: conexión configurada para MariaDB/MySQL y credenciales del entorno.
-- `src/main.py`, `src/domain/` y DAO sin prefijo turístico: prototipo EcoTech/SQLite preexistente, no utilizado por Viajes.
+- `src/viajes/domain/`: usuarios, destinos, paquetes, reservas y validaciones; no ejecuta SQL.
+- `src/viajes/persistence/`: esquema, DAO por entidad, carga demo y utilidades comunes.
+- `src/persistence/viajes_connection.py`: selección del motor, configuración y adaptador SQLite.
+- `src/viajes/auth.py`: hash/verificación de contraseñas, registro, sesión y autorización por rol.
+- `src/viajes/cli.py`: interfaz de consola para clientes y administradores.
+- `src/viajes_main.py`: punto de entrada.
 
-## Flujos de persistencia
+## Selección y abstracción de persistencia
 
-- Un DAO abre/cierra su conexión y cursor; las consultas usan parámetros `%s`.
-- Crear/actualizar paquete y tabla intermedia se realizan en una transacción.
-- Reservar bloquea la fila del paquete con `FOR UPDATE`, valida cupos/fechas y confirma el descuento junto con la reserva; cualquier excepción produce `rollback`.
-- Los cambios de estado de reserva ajustan los cupos en la misma transacción.
-- El DDL usa InnoDB y `CREATE TABLE IF NOT EXISTS`; en MariaDB el DDL puede confirmar implícitamente y no se presenta como migración transaccional.
-- La inicialización explícita del esquema requiere `CREATE`; el menú normal solo verifica las cinco tablas mediante `information_schema` y no necesita privilegios DDL permanentes.
+`VIAJES_DB_ENGINE` acepta `mariadb` o `sqlite`; si no se define, selecciona MariaDB. Los DAO reciben una fábrica de conexiones, por lo que comparten las reglas de dominio y las operaciones SQL parametrizadas. El adaptador SQLite traduce `%s` a `?`, adapta fechas/`Decimal`, expone filas indexables por nombre y omite `FOR UPDATE`, que SQLite no soporta. Los errores de integridad de ambos motores se traducen a los mismos errores de aplicación.
 
-## Decisiones de diseño
+MariaDB usa el conector existente, InnoDB y credenciales configuradas mediante variables de entorno. SQLite usa la biblioteca estándar, activa claves foráneas por conexión y crea la carpeta de `VIAJES_SQLITE_PATH` si falta. Las fechas se guardan en formato ISO y los importes como texto decimal para evitar pérdida de precisión.
 
-No se introducen ORM, DAO genérico ni dependencias de hashing. Las entidades turísticas están bajo un paquete propio para evitar colisiones con el modelo EcoTech. Las credenciales se obtienen mediante `VIAJES_DB_USER` y `VIAJES_DB_PASSWORD`; no se muestran ni se incorporan a esta documentación.
+## Transacciones y concurrencia
 
-La autenticación es una sesión en memoria del proceso de consola, no un sistema web con cookies/tokens. Roles soportados: `customer` y `admin`; registro público solo crea clientes. La creación del primer administrador está protegida por un bloqueo de base de datos y se invoca mediante opción explícita de bootstrap.
+- Las operaciones multitabla y cambios de disponibilidad se confirman juntos; ante excepción, los DAO revierten la transacción.
+- MariaDB bloquea el paquete con `SELECT ... FOR UPDATE`; el bootstrap admin y la carga demo conservan bloqueos `GET_LOCK`.
+- SQLite usa `BEGIN IMMEDIATE` para serializar escritores antes de leer/cambiar cupos. Un `busy_timeout` permite que una segunda conexión espere al escritor activo. El bootstrap y la carga demo usan el mismo bloqueo de escritura en vez de bloqueos advisory.
+- Las reservas descuentan cupos con una actualización condicional; cancelarlas los restituye una sola vez y reactivarlas valida nuevamente fecha y disponibilidad.
+- MariaDB puede confirmar implícitamente DDL; las tablas se crean de forma idempotente y no se ejecutan migraciones destructivas.
 
-## Estado de validación
+## Seguridad y validación
 
-La ejecución completa aprobó 45 pruebas, incluidas cuatro pruebas de integración MariaDB. Se verificaron conexión, inicialización del esquema, CRUD, autenticación, roles, reservas, disponibilidad, cancelación/reapertura y concurrencia del último cupo con dos conexiones independientes. Cada fila de prueba se eliminó por su identificador exacto; la comprobación posterior no encontró registros temporales residuales.
+Las contraseñas continúan usando PBKDF2-HMAC con sal. El registro público solo crea clientes; el bootstrap protegido crea el primer administrador. Las pruebas SQLite usan archivos temporales. Las pruebas MariaDB requieren `VIAJES_TEST_DB_NAME` explícito, distinto de la base configurada y con sufijo `_test`; no deben apuntar a datos reales.
 
-La aplicación se inició para revisar el menú inicial y los flujos de cliente/administrador se probaron con entradas controladas. No se completó una demostración autenticada en terminal real: `getpass` impidió automatizar el inicio de sesión mediante entrada redirigida.
+El estado y los resultados de las pruebas ejecutadas se publican en el README. Las pruebas de integración MariaDB se consideran no verificadas si el entorno no dispone de una base de pruebas dedicada y aparecen omitidas.

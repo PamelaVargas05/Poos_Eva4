@@ -5,8 +5,6 @@ from decimal import Decimal
 from getpass import getpass
 from typing import Callable
 
-import mysql.connector
-
 from src.viajes.auth import AuthenticationService
 from src.viajes.domain import Destination, Reservation, TravelPackage
 from src.viajes.persistence.destination_dao import DestinationDAO
@@ -14,6 +12,7 @@ from src.viajes.persistence.package_dao import TravelPackageDAO
 from src.viajes.persistence.reservation_dao import ReservationDAO
 from src.viajes.persistence.schema import initialize_tables, verify_tables
 from src.viajes.persistence.user_dao import UserDAO
+from src.viajes.persistence._common import INITIALIZATION_ERRORS, PERSISTENCE_ERRORS
 
 
 class ViajesConsole:
@@ -61,7 +60,7 @@ class ViajesConsole:
                         self._output("Opción no válida.")
                 except (ValueError, LookupError, PermissionError) as error:
                     self._output(str(error))
-                except (ConnectionError, mysql.connector.Error):
+                except PERSISTENCE_ERRORS:
                     self._output("No se pudo completar la operación de persistencia.")
                 except RuntimeError:
                     self._output("Se detectó un estado de datos no válido.")
@@ -77,7 +76,7 @@ class ViajesConsole:
                 self._dispatch(choice, user.user_id)
             except (ValueError, LookupError, PermissionError) as error:
                 self._output(str(error))
-            except (ConnectionError, mysql.connector.Error):
+            except PERSISTENCE_ERRORS:
                 self._output("No se pudo completar la operación de persistencia.")
             except RuntimeError:
                 self._output("Se detectó un estado de datos no válido.")
@@ -373,7 +372,7 @@ def main() -> int:
     except (ValueError, LookupError, PermissionError) as error:
         print(error)
         return 1
-    except (ConnectionError, RuntimeError, mysql.connector.Error):
+    except INITIALIZATION_ERRORS:
         print(
             "No se pudo iniciar Viajes Aventura. Verifique la conexión "
             "y los permisos de la base de datos."

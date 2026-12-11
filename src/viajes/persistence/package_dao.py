@@ -1,26 +1,27 @@
 """CRUD transaccional de paquetes y sus destinos."""
 
-from datetime import date
-from typing import Callable
-
-import mysql.connector
-from mysql.connector.connection import MySQLConnection
-from mysql.connector.cursor import MySQLCursorDict
-
 from src.persistence.viajes_connection import get_connection
 from src.viajes.domain import Destination, TravelPackage
 from src.viajes.errors import NotFoundError
-from ._common import database_cursor, rollback
+from ._common import (
+    ConnectionFactory,
+    DatabaseCursor,
+    DatabaseRow,
+    INTEGRITY_ERRORS,
+    as_date,
+    database_cursor,
+    rollback,
+)
 
 
 class TravelPackageDAO:
     def __init__(
-        self, connection_factory: Callable[[], MySQLConnection] = get_connection
+        self, connection_factory: ConnectionFactory = get_connection
     ) -> None:
         self._connection_factory = connection_factory
 
     @staticmethod
-    def _destination_ids(cursor: MySQLCursorDict, package_id: int) -> tuple[int, ...]:
+    def _destination_ids(cursor: DatabaseCursor, package_id: int) -> tuple[int, ...]:
         cursor.execute(
             "SELECT destination_id FROM package_destinations "
             "WHERE package_id = %s ORDER BY destination_id",
@@ -29,12 +30,12 @@ class TravelPackageDAO:
         return tuple(int(row["destination_id"]) for row in cursor.fetchall())
 
     @classmethod
-    def _from_row(cls, cursor: MySQLCursorDict, row: dict[str, object]) -> TravelPackage:
+    def _from_row(
+        cls, cursor: DatabaseCursor, row: DatabaseRow
+    ) -> TravelPackage:
         package_id = int(row["package_id"])
-        start_date = row["start_date"]
-        end_date = row["end_date"]
-        if not isinstance(start_date, date) or not isinstance(end_date, date):
-            raise RuntimeError("La base de datos devolvió fechas de paquete inválidas.")
+        start_date = as_date(row["start_date"])
+        end_date = as_date(row["end_date"])
         return TravelPackage(
             name=str(row["name"]),
             description=str(row["description"]),
@@ -48,7 +49,7 @@ class TravelPackageDAO:
 
     @staticmethod
     def _validate_destinations(
-        cursor: MySQLCursorDict, destination_ids: tuple[int, ...]
+        cursor: DatabaseCursor, destination_ids: tuple[int, ...]
     ) -> None:
         placeholders = ", ".join(["%s"] * len(destination_ids))
         cursor.execute(
@@ -92,7 +93,7 @@ class TravelPackageDAO:
                     [(package_id, item) for item in package.destination_ids],
                 )
                 connection.commit()
-            except mysql.connector.IntegrityError as error:
+            except INTEGRITY_ERRORS as error:
                 rollback(connection)
                 raise ValueError(
                     "No se pudo guardar el paquete por una relación inválida."
@@ -188,7 +189,7 @@ class TravelPackageDAO:
                     [(package_id, item) for item in package.destination_ids],
                 )
                 connection.commit()
-            except mysql.connector.IntegrityError as error:
+            except INTEGRITY_ERRORS as error:
                 rollback(connection)
                 raise ValueError(
                     "No se pudo modificar el paquete por una relación inválida."
@@ -200,6 +201,7 @@ class TravelPackageDAO:
     def delete(self, package_id: int) -> None:
         with database_cursor(self._connection_factory) as (connection, cursor):
             try:
+                connection.start_transaction()
                 cursor.execute(
                     "DELETE FROM travel_packages WHERE package_id = %s",
                     (package_id,),
@@ -207,7 +209,7 @@ class TravelPackageDAO:
                 if cursor.rowcount == 0:
                     raise NotFoundError("No se encontró el paquete solicitado.")
                 connection.commit()
-            except mysql.connector.IntegrityError as error:
+            except INTEGRITY_ERRORS as error:
                 rollback(connection)
                 raise ValueError(
                     "No se puede eliminar un paquete con reservas asociadas."

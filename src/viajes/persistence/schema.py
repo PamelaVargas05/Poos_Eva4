@@ -1,12 +1,14 @@
 """Esquema idempotente para los datos turísticos."""
 
 from contextlib import closing
-from typing import Callable
-
-import mysql.connector
-from mysql.connector.connection import MySQLConnection
+from typing import Final
 
 from src.persistence.viajes_connection import get_connection
+from ._common import (
+    ConnectionFactory,
+    INITIALIZATION_ERRORS,
+    is_sqlite_connection,
+)
 
 CREATE_TABLES_SQL = (
     """
@@ -103,29 +105,112 @@ TABLE_NAMES = (
     "package_destinations",
     "reservations",
 )
+SQLITE_CREATE_TABLES_SQL: Final = (
+    """
+    CREATE TABLE IF NOT EXISTS users (
+        user_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        full_name TEXT NOT NULL CHECK (length(trim(full_name)) > 0),
+        email TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'customer'
+            CHECK (role IN ('customer', 'admin')),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS destinations (
+        destination_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT COLLATE NOCASE NOT NULL CHECK (length(trim(name)) > 0),
+        country TEXT COLLATE NOCASE NOT NULL CHECK (length(trim(country)) > 0),
+        description TEXT NOT NULL,
+        CONSTRAINT uq_destinations_name_country UNIQUE (name, country)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS travel_packages (
+        package_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+        description TEXT NOT NULL,
+        start_date TEXT NOT NULL,
+        end_date TEXT NOT NULL CHECK (end_date >= start_date),
+        unit_price TEXT NOT NULL CHECK (CAST(unit_price AS NUMERIC) > 0),
+        available_slots INTEGER NOT NULL CHECK (available_slots >= 0)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS package_destinations (
+        package_id INTEGER NOT NULL,
+        destination_id INTEGER NOT NULL,
+        PRIMARY KEY (package_id, destination_id),
+        FOREIGN KEY (package_id) REFERENCES travel_packages (package_id)
+            ON DELETE CASCADE,
+        FOREIGN KEY (destination_id) REFERENCES destinations (destination_id)
+            ON DELETE RESTRICT
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS reservations (
+        reservation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        package_id INTEGER NOT NULL,
+        booked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        travelers INTEGER NOT NULL CHECK (travelers > 0),
+        unit_price TEXT NOT NULL CHECK (CAST(unit_price AS NUMERIC) > 0),
+        total_price TEXT NOT NULL CHECK (CAST(total_price AS NUMERIC) > 0),
+        status TEXT NOT NULL DEFAULT 'confirmed'
+            CHECK (status IN ('confirmed', 'cancelled')),
+        FOREIGN KEY (user_id) REFERENCES users (user_id) ON DELETE RESTRICT,
+        FOREIGN KEY (package_id) REFERENCES travel_packages (package_id)
+            ON DELETE RESTRICT
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS ix_reservations_user ON reservations (user_id)",
+    (
+        "CREATE INDEX IF NOT EXISTS ix_reservations_package_status "
+        "ON reservations (package_id, status)"
+    ),
+)
 
 
 def initialize_tables(
-    connection_factory: Callable[[], MySQLConnection] = get_connection,
+    connection_factory: ConnectionFactory = get_connection,
 ) -> None:
     with closing(connection_factory()) as connection:
         with closing(connection.cursor()) as cursor:
-            for statement in CREATE_TABLES_SQL:
-                cursor.execute(statement)
+            is_sqlite = is_sqlite_connection(connection)
+            statements = SQLITE_CREATE_TABLES_SQL if is_sqlite else CREATE_TABLES_SQL
+            try:
+                if is_sqlite:
+                    connection.start_transaction()
+                for statement in statements:
+                    cursor.execute(statement)
+                if is_sqlite:
+                    connection.commit()
+            except Exception:
+                if is_sqlite:
+                    connection.rollback()
+                raise
 
 
 def verify_tables(
-    connection_factory: Callable[[], MySQLConnection] = get_connection,
+    connection_factory: ConnectionFactory = get_connection,
 ) -> None:
     placeholders = ", ".join(["%s"] * len(TABLE_NAMES))
     with closing(connection_factory()) as connection:
         with closing(connection.cursor()) as cursor:
-            cursor.execute(
-                "SELECT COUNT(*) FROM information_schema.tables "
-                "WHERE table_schema = DATABASE() "
-                f"AND table_name IN ({placeholders})",
-                TABLE_NAMES,
-            )
+            if is_sqlite_connection(connection):
+                cursor.execute(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' "
+                    f"AND name IN ({placeholders})",
+                    TABLE_NAMES,
+                )
+            else:
+                cursor.execute(
+                    "SELECT COUNT(*) FROM information_schema.tables "
+                    "WHERE table_schema = DATABASE() "
+                    f"AND table_name IN ({placeholders})",
+                    TABLE_NAMES,
+                )
             result = cursor.fetchone()
     if result is None or int(result[0]) != len(TABLE_NAMES):
         raise RuntimeError(
@@ -137,7 +222,7 @@ def verify_tables(
 def main() -> int:
     try:
         initialize_tables()
-    except (ConnectionError, RuntimeError, mysql.connector.Error):
+    except INITIALIZATION_ERRORS:
         print(
             "No se pudo inicializar el esquema. Verifique la conexión "
             "y el permiso CREATE de la cuenta MariaDB."

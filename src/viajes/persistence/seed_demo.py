@@ -2,21 +2,25 @@
 
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from getpass import getpass
 from typing import Callable
-
-import mysql.connector
-from mysql.connector.connection import MySQLConnection
-from mysql.connector.cursor import MySQLCursor
 
 from src.persistence.viajes_connection import get_connection
 from src.viajes.domain import Destination, Reservation, TravelPackage, User
 from src.viajes.persistence.schema import verify_tables
 from src.viajes.passwords import hash_password
+from ._common import (
+    ConnectionFactory,
+    DatabaseCursor,
+    INITIALIZATION_ERRORS,
+    as_date,
+    is_sqlite_connection,
+)
 
 _SEED_LOCK_NAME = "viajes_aventura_demo_seed"
+_SEED_ERRORS = INITIALIZATION_ERRORS
 
 _DEMO_DESTINATIONS = (
     Destination(
@@ -183,7 +187,7 @@ def _read_confirmed_password(
 
 
 def _missing_demo_users(
-    connection_factory: Callable[[], MySQLConnection],
+    connection_factory: ConnectionFactory,
 ) -> list[tuple[str, str, str]]:
     emails = tuple(email for _, email, _ in _DEMO_USERS)
     placeholders = ", ".join(["%s"] * len(emails))
@@ -238,7 +242,7 @@ def _password_hashes_for_missing_users(
     return hashes
 
 
-def _seed_destinations(cursor: MySQLCursor) -> tuple[dict[str, int], int]:
+def _seed_destinations(cursor: DatabaseCursor) -> tuple[dict[str, int], int]:
     destination_ids: dict[str, int] = {}
     created = 0
     for destination in _DEMO_DESTINATIONS:
@@ -267,7 +271,7 @@ def _seed_destinations(cursor: MySQLCursor) -> tuple[dict[str, int], int]:
 
 
 def _seed_users(
-    cursor: MySQLCursor, password_hashes: dict[str, str]
+    cursor: DatabaseCursor, password_hashes: dict[str, str]
 ) -> tuple[dict[str, int], int]:
     user_ids: dict[str, int] = {}
     created = 0
@@ -305,7 +309,7 @@ def _seed_users(
 
 
 def _seed_packages(
-    cursor: MySQLCursor,
+    cursor: DatabaseCursor,
     destination_ids: dict[str, int],
     today: date,
 ) -> tuple[dict[str, _PackageRecord], int]:
@@ -322,10 +326,7 @@ def _seed_packages(
             raise RuntimeError(f"Hay paquetes demo duplicados para {plan.name}.")
         if rows:
             package_id, start_date, unit_price = rows[0]
-            if not isinstance(start_date, date) or isinstance(start_date, datetime):
-                raise RuntimeError(
-                    f"La fecha de inicio del paquete {plan.name} no es válida."
-                )
+            start_date = as_date(start_date)
             cursor.execute(
                 "SELECT destination_id FROM package_destinations "
                 "WHERE package_id = %s ORDER BY destination_id",
@@ -389,7 +390,7 @@ def _seed_packages(
 
 
 def _seed_reservations(
-    cursor: MySQLCursor,
+    cursor: DatabaseCursor,
     user_ids: dict[str, int],
     packages: dict[str, _PackageRecord],
     today: date,
@@ -442,7 +443,7 @@ def _seed_reservations(
 
 
 def seed_demo(
-    connection_factory: Callable[[], MySQLConnection] = get_connection,
+    connection_factory: ConnectionFactory = get_connection,
     password_reader: Callable[[str], str] = getpass,
 ) -> SeedSummary:
     """Inserta registros faltantes sin modificar ni borrar datos existentes."""
@@ -457,13 +458,14 @@ def seed_demo(
         with closing(connection.cursor()) as cursor:
             lock_acquired = False
             try:
-                cursor.execute("SELECT GET_LOCK(%s, %s)", (_SEED_LOCK_NAME, 10))
-                lock = cursor.fetchone()
-                if lock is None or lock[0] != 1:
-                    raise RuntimeError(
-                        "No se pudo obtener el bloqueo para cargar los datos demo."
-                    )
-                lock_acquired = True
+                if not is_sqlite_connection(connection):
+                    cursor.execute("SELECT GET_LOCK(%s, %s)", (_SEED_LOCK_NAME, 10))
+                    lock = cursor.fetchone()
+                    if lock is None or lock[0] != 1:
+                        raise RuntimeError(
+                            "No se pudo obtener el bloqueo para cargar los datos demo."
+                        )
+                    lock_acquired = True
                 connection.start_transaction()
 
                 destination_ids, destinations_created = _seed_destinations(cursor)
@@ -494,7 +496,7 @@ def seed_demo(
 def main() -> int:
     try:
         summary = seed_demo()
-    except (ConnectionError, RuntimeError, ValueError, mysql.connector.Error) as error:
+    except _SEED_ERRORS as error:
         print(f"No se pudieron cargar los datos de demostración: {error}")
         return 1
 

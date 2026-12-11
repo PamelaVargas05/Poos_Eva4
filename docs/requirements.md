@@ -4,7 +4,7 @@
 
 | Prioridad | Alcance |
 |---|---|
-| Alta | Usuarios/roles, autenticación, destinos, paquetes y relación con destinos, reservas seguras y disponibilidad, persistencia MariaDB. |
+| Alta | Usuarios/roles, autenticación, destinos, paquetes y relación con destinos, reservas seguras y disponibilidad, persistencia seleccionable MariaDB/SQLite. |
 | Media | Consultas por usuario, historial y cambios de estado; pruebas automatizadas y documentación evaluable. |
 | Baja | Funciones adicionales no solicitadas (pagos, notificaciones, integración externa): fuera de alcance y pendientes de confirmar. |
 
@@ -12,29 +12,28 @@
 
 | ID | Requerimiento | Prioridad | Estado local |
 |---|---|---|---|
-| RF-01 | Registrar clientes e iniciar/cerrar sesión con correo y contraseña. | Alta | Implementado y probado contra MariaDB. |
+| RF-01 | Registrar clientes e iniciar/cerrar sesión con correo y contraseña. | Alta | Implementado; autenticación y CRUD de usuario probados con SQLite temporal. Integración MariaDB no ejecutada en esta validación. |
 | RF-02 | Almacenar credenciales como hash PBKDF2-HMAC con sal aleatoria; nunca texto plano. | Alta | Implementado y probado unitariamente. |
-| RF-03 | Crear, listar, buscar, modificar y eliminar destinos, evitando duplicados y eliminación referenciada. | Alta | CRUD real verificado. |
-| RF-04 | Crear, listar, buscar, modificar y eliminar paquetes con fechas, precio, disponibilidad y uno o más destinos. | Alta | CRUD real verificado. |
-| RF-05 | Reservar paquetes existentes para usuarios existentes, descontando disponibilidad de manera atómica. | Alta | Reserva real probada; prueba concurrente con dos conexiones dejó una sola confirmación para el último cupo y disponibilidad consistente. |
-| RF-06 | Consultar reservas propias; administración puede consultar todas y cambiar estados. | Media | Login/roles e historial real verificados. |
-| RF-07 | Cancelar/reabrir reservas solo si el estado y la disponibilidad lo permiten; reponer cupos al cancelar. | Alta | Cancelación, reapertura y disponibilidad real verificadas. |
-| RF-08 | Ofrecer administración de destinos, paquetes y usuarios solo al rol `admin`. | Alta | Roles y permisos probados contra MariaDB; bootstrap inicial disponible. |
-| RF-09 | Crear tablas turísticas sin borrar tablas ni registros existentes. | Alta | Cinco tablas inicializadas y metadatos verificados en MariaDB. |
-| RF-10 | Mantener el programa y persistencia históricos de EcoTech aislados. | Alta | `src/main.py` y persistencia EcoTech no modificados. |
+| RF-03 | Crear, listar, buscar, modificar y eliminar destinos, evitando duplicados y eliminación referenciada. | Alta | CRUD y restricciones probados con SQLite temporal; MariaDB pendiente de integración. |
+| RF-04 | Crear, listar, buscar, modificar y eliminar paquetes con fechas, precio, disponibilidad y uno o más destinos. | Alta | CRUD, relación N:M y validación probados con SQLite temporal; MariaDB pendiente de integración. |
+| RF-05 | Reservar paquetes existentes para usuarios existentes, descontando disponibilidad de manera atómica. | Alta | Reserva, rollback, cupos y concurrencia probados en SQLite temporal; MariaDB pendiente de integración. |
+| RF-06 | Consultar reservas propias; administración puede consultar todas y cambiar estados. | Media | Consultas y permisos implementados; pruebas unitarias/SQLite; MariaDB pendiente de integración. |
+| RF-07 | Cancelar/reabrir reservas solo si el estado y la disponibilidad lo permiten; reponer cupos al cancelar. | Alta | Cancelación y reactivación probadas con SQLite temporal; MariaDB pendiente de integración. |
+| RF-08 | Ofrecer administración de destinos, paquetes y usuarios solo al rol `admin`. | Alta | Roles y bootstrap admin probados con SQLite temporal; MariaDB pendiente de integración. |
+| RF-09 | Crear tablas turísticas sin borrar tablas ni registros existentes. | Alta | Esquema SQLite idempotente probado; MariaDB requiere validación de integración. |
 
 ## Requerimientos no funcionales
 
 | ID | Requerimiento | Prioridad | Criterio |
 |---|---|---|---|
-| RNF-01 | MariaDB, InnoDB, `utf8mb4`; conexión `127.0.0.1:3307` por la configuración existente. | Alta | Conexión real e inicialización/verificación de las cinco tablas probadas; proveedor de conexión sin cambios. |
-| RNF-02 | Consultas parametrizadas y transacciones en operaciones multitabla. | Alta | `%s` en consultas y `commit`/`rollback` en DAO. |
+| RNF-01 | MariaDB predeterminado o SQLite seleccionable; MariaDB usa InnoDB/`utf8mb4`. | Alta | SQLite ejecutado con archivo temporal. MariaDB no probado en esta validación. |
+| RNF-02 | Consultas parametrizadas y transacciones en operaciones multitabla. | Alta | Placeholders adaptados; commits/rollbacks probados en SQLite y mocks MariaDB. |
 | RNF-03 | Separación de dominio, persistencia, autenticación e interfaz. | Alta | Paquete `src/viajes/`; entry point separado. |
 | RNF-04 | Errores de interfaz sin exponer detalles de DB ni credenciales. | Alta | Mensajes genéricos para errores del conector y autenticación. |
 | RNF-05 | Entradas validadas; fechas con ISO-8601; precios `Decimal`; integridad por FKs/checks. | Alta | Dominio y esquema. |
-| RNF-06 | Credenciales de conexión solo en variables de entorno/local `.env`; nunca imprimir secretos. | Alta | Configuración existente conservada; conexión y operaciones de integración verificadas. |
+| RNF-06 | Credenciales de conexión solo en variables de entorno/local `.env`; nunca imprimir secretos. | Alta | Variables configurables; `.env` local no se modificó ni se imprimió; excepción simulada no expone secretos. |
 | RNF-07 | No introducir dependencias de hashing adicionales. | Media | Hash de contraseña de la biblioteca estándar. |
-| RNF-08 | Pruebas unitarias no destruyen ni alteran bases reales. | Alta | DAO/esquema simulados; cuatro pruebas MariaDB optativas y ejecutadas con filas únicas y limpieza por PK exacta. |
+| RNF-08 | Pruebas unitarias no destruyen ni alteran bases reales. | Alta | SQLite usa archivos temporales; integración MariaDB exige base dedicada distinta y sufijo `_test`. |
 
 ## Historias de usuario
 
@@ -46,7 +45,7 @@
 | HU-04 | Como cliente quiero ver y cancelar mis reservas. | No puedo ver/modificar reservas ajenas; cancelación restaura cupos una sola vez. | Alta |
 | HU-05 | Como administrador quiero consultar y cambiar el estado de reservas. | Reapertura valida fechas y disponibilidad; historial preservado. | Media |
 
-La ejecución completa con `VIAJES_RUN_INTEGRATION_TESTS=1` aprobó 45 pruebas, incluidas cuatro integraciones MariaDB. Se probaron conexión, inicialización del esquema, CRUD, autenticación, roles, reservas, cancelaciones y la carrera por el último cupo. La demostración autenticada completa en una terminal interactiva real sigue pendiente; los flujos por rol se ejercitaron con entradas controladas.
+Los resultados actuales de la suite completa, incluidos los tests de SQLite y las integraciones MariaDB omitidas o ejecutadas, se registran en el README. No se debe presentar una integración MariaDB como aprobada si no se ejecutó contra una base dedicada real.
 
 ## Diagrama de casos de uso
 
@@ -103,6 +102,5 @@ flowchart TD
 | RF-03, RF-04 | Administrar destinos y paquetes | Administración (pendiente de diagrama detallado) | `Destination`, `TravelPackage`, `package_destinations` | DAO de destinos/paquetes |
 | RF-05, RF-07 | Reservar / cancelar / cambiar estado | BPMN reserva | `Reservation`, `reservations` | `reservation_dao.py`, pruebas DAO |
 | RF-09, RNF-01, RNF-02, RNF-05 | Todas las acciones persistentes | Reserva | Modelo relacional | `schema.py`, pruebas de esquema |
-| RF-10 | Fuera de casos de uso Viajes | — | Esquema EcoTech separado | Pruebas preexistentes conservadas |
 
 Las tareas de confirmación del caso y validación del equipo/docente, si son requeridas, siguen pendientes; no se atribuye aprobación inexistente.

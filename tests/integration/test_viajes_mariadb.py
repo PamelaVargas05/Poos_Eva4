@@ -11,7 +11,10 @@ from decimal import Decimal
 
 from mysql.connector.connection import MySQLConnection
 
-from src.persistence.viajes_connection import get_connection
+from src.persistence.viajes_connection import (
+    DATABASE_NAME,
+    get_test_connection,
+)
 from src.viajes.auth import AuthenticationService
 from src.viajes.domain import Destination, Reservation, TravelPackage
 from src.viajes.errors import AvailabilityError, DuplicateRecordError, NotFoundError
@@ -21,20 +24,30 @@ from src.viajes.persistence.reservation_dao import ReservationDAO
 from src.viajes.persistence.schema import initialize_tables, verify_tables
 from src.viajes.persistence.user_dao import UserDAO
 
-RUN_INTEGRATION = os.environ.get("VIAJES_RUN_INTEGRATION_TESTS") == "1"
+TEST_DATABASE_NAME = os.environ.get("VIAJES_TEST_DB_NAME", "").strip()
+CONFIGURED_DATABASE_NAME = os.environ.get("VIAJES_DB_NAME", DATABASE_NAME).strip()
+SAFE_TEST_DATABASE = (
+    TEST_DATABASE_NAME.endswith("_test")
+    and TEST_DATABASE_NAME != CONFIGURED_DATABASE_NAME
+)
+RUN_INTEGRATION = (
+    os.environ.get("VIAJES_RUN_INTEGRATION_TESTS") == "1" and SAFE_TEST_DATABASE
+)
 
 
 @unittest.skipUnless(
     RUN_INTEGRATION,
-    "Defina VIAJES_RUN_INTEGRATION_TESTS=1 para usar MariaDB local.",
+    "Habilite las integraciones y configure VIAJES_TEST_DB_NAME con una base "
+    "dedicada cuyo nombre termine en '_test'.",
 )
 class ViajesMariaDBIntegrationTests(unittest.TestCase):
     def setUp(self) -> None:
-        verify_tables()
+        initialize_tables(get_test_connection)
+        verify_tables(get_test_connection)
 
     def _cleanup_exactly(self, statement: str, identifier: int) -> None:
         def cleanup() -> None:
-            with closing(get_connection()) as connection:
+            with closing(get_test_connection()) as connection:
                 with closing(connection.cursor()) as cursor:
                     cursor.execute(statement, (identifier,))
                     connection.commit()
@@ -42,21 +55,21 @@ class ViajesMariaDBIntegrationTests(unittest.TestCase):
         self.addCleanup(cleanup)
 
     def test_connection_and_schema_are_ready_and_repeatable(self) -> None:
-        with closing(get_connection()) as connection:
+        with closing(get_test_connection()) as connection:
             with closing(connection.cursor()) as cursor:
                 cursor.execute("SELECT 1")
                 self.assertEqual(cursor.fetchone()[0], 1)
 
-        initialize_tables()
-        initialize_tables()
-        verify_tables()
+        initialize_tables(get_test_connection)
+        initialize_tables(get_test_connection)
+        verify_tables(get_test_connection)
 
     def test_real_crud_authentication_and_reservation_lifecycle(self) -> None:
         token = uuid.uuid4().hex
-        destinations = DestinationDAO()
-        packages = TravelPackageDAO()
-        users = UserDAO()
-        reservations = ReservationDAO()
+        destinations = DestinationDAO(get_test_connection)
+        packages = TravelPackageDAO(get_test_connection)
+        users = UserDAO(get_test_connection)
+        reservations = ReservationDAO(get_test_connection)
         auth = AuthenticationService(users)
 
         destination = Destination(f"Test-{token}", "Chile", "Registro de integración")
@@ -116,6 +129,24 @@ class ViajesMariaDBIntegrationTests(unittest.TestCase):
             auth.login(user.email, "incorrect password")
         auth.logout()
         self.assertIsNone(auth.current_user)
+        updated_email = f"updated-{token}@example.test"
+        users.update(user_id, "Updated Integration Test", updated_email)
+        self.assertEqual(users.get_by_id(user_id).email, updated_email)
+
+        disposable_user = auth.register(
+            "Disposable Integration User",
+            f"disposable-{token}@example.test",
+            f"Disposable-Password-{token}",
+        )
+        assert disposable_user.user_id is not None
+        disposable_user_id = disposable_user.user_id
+        self._cleanup_exactly(
+            "DELETE FROM users WHERE user_id = %s",
+            disposable_user_id,
+        )
+        users.delete(disposable_user_id)
+        with self.assertRaises(NotFoundError):
+            users.get_by_id(disposable_user_id)
 
         start = date.today() + timedelta(days=30)
         package = TravelPackage(
@@ -190,6 +221,8 @@ class ViajesMariaDBIntegrationTests(unittest.TestCase):
             "DELETE FROM reservations WHERE reservation_id = %s",
             reservation_id,
         )
+        with self.assertRaisesRegex(ValueError, "reservas asociadas"):
+            users.delete(user_id)
         self.assertEqual(reservation.total_price, Decimal("40.00"))
         self.assertEqual(packages.get_by_id(package_id).available_slots, 2)
         self.assertEqual(reservations.get_by_id(reservation_id).status, "confirmed")
@@ -211,14 +244,14 @@ class ViajesMariaDBIntegrationTests(unittest.TestCase):
         self.assertEqual(packages.get_by_id(package_id).available_slots, 4)
 
     def test_initial_admin_role_when_no_admin_exists(self) -> None:
-        with closing(get_connection()) as connection:
+        with closing(get_test_connection()) as connection:
             with closing(connection.cursor()) as cursor:
                 cursor.execute("SELECT user_id FROM users WHERE role = 'admin' LIMIT 1")
                 if cursor.fetchone() is not None:
                     self.skipTest("Ya existe un administrador; no se modifica.")
 
         token = uuid.uuid4().hex
-        users = UserDAO()
+        users = UserDAO(get_test_connection)
         service = AuthenticationService(users)
         email = f"integration-admin-{token}@example.test"
         password = f"Admin-Password-{token}"
@@ -237,10 +270,10 @@ class ViajesMariaDBIntegrationTests(unittest.TestCase):
 
     def test_concurrent_reservations_cannot_take_the_last_slot(self) -> None:
         token = uuid.uuid4().hex
-        destinations = DestinationDAO()
-        packages = TravelPackageDAO()
-        users = UserDAO()
-        reservations = ReservationDAO()
+        destinations = DestinationDAO(get_test_connection)
+        packages = TravelPackageDAO(get_test_connection)
+        users = UserDAO(get_test_connection)
+        reservations = ReservationDAO(get_test_connection)
 
         destination_id = destinations.create(
             Destination(f"Race-{token}", "Chile", "Prueba de concurrencia")
@@ -276,7 +309,7 @@ class ViajesMariaDBIntegrationTests(unittest.TestCase):
         )
 
         def cleanup_test_reservations() -> None:
-            with closing(get_connection()) as connection:
+            with closing(get_test_connection()) as connection:
                 with closing(connection.cursor()) as cursor:
                     cursor.execute(
                         "SELECT reservation_id FROM reservations "
@@ -292,7 +325,7 @@ class ViajesMariaDBIntegrationTests(unittest.TestCase):
                     connection.commit()
 
         self.addCleanup(cleanup_test_reservations)
-        connections = [get_connection(), get_connection()]
+        connections = [get_test_connection(), get_test_connection()]
 
         def close_connections() -> None:
             for connection in connections:
@@ -347,7 +380,7 @@ class ViajesMariaDBIntegrationTests(unittest.TestCase):
         self.assertEqual(user_reservations[0].travelers, 1)
         self.assertGreaterEqual(packages.get_by_id(package_id).available_slots, 0)
 
-        with closing(get_connection()) as connection:
+        with closing(get_test_connection()) as connection:
             with closing(connection.cursor()) as cursor:
                 cursor.execute(
                     "SELECT COUNT(*), COALESCE(SUM(travelers), 0) "

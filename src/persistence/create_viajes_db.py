@@ -2,9 +2,14 @@
 
 from contextlib import closing
 
-import mysql.connector
-
-from .viajes_connection import DATABASE_NAME, get_server_connection
+from src.viajes.persistence._common import INITIALIZATION_ERRORS
+from .viajes_connection import (
+    DATABASE_NAME,
+    get_connection,
+    get_database_engine,
+    get_mariadb_database_name,
+    get_server_connection,
+)
 
 
 CREATE_DATABASE_SQL = (
@@ -14,22 +19,32 @@ CREATE_DATABASE_SQL = (
 
 
 def initialize_database() -> None:
+    if get_database_engine() == "sqlite":
+        with closing(get_connection()):
+            return
+
+    database_name = get_mariadb_database_name()
+    create_database_sql = (
+        f"CREATE DATABASE IF NOT EXISTS `{database_name}` "
+        "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+    )
     with closing(get_server_connection()) as connection:
         with closing(connection.cursor()) as cursor:
-            cursor.execute(CREATE_DATABASE_SQL)
+            cursor.execute(create_database_sql)
 
 
 def main() -> int:
     try:
         initialize_database()
-    except (ConnectionError, RuntimeError, mysql.connector.Error) as error:
+    except INITIALIZATION_ERRORS as error:
         print(f"No se pudo inicializar la base de datos: {error}")
         return 1
 
-    print(
-        f"Base de datos MySQL '{DATABASE_NAME}' preparada. "
-        "No se crearon tablas."
+    engine = get_database_engine()
+    database_name = (
+        get_mariadb_database_name() if engine == "mariadb" else "SQLite"
     )
+    print(f"Base de datos {database_name!r} preparada. No se crearon tablas.")
     return 0
 
 

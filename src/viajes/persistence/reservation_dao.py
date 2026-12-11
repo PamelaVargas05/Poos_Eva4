@@ -1,28 +1,30 @@
 """Reservas con control transaccional de disponibilidad."""
 
-from datetime import date, datetime
-from typing import Callable
-
-from mysql.connector.connection import MySQLConnection
-from mysql.connector.cursor import MySQLCursorDict
+from datetime import date
 
 from src.persistence.viajes_connection import get_connection
 from src.viajes.domain import Reservation
 from src.viajes.errors import AvailabilityError, NotFoundError
-from ._common import database_cursor, rollback
+from ._common import (
+    ConnectionFactory,
+    DatabaseCursor,
+    DatabaseRow,
+    as_date,
+    as_datetime,
+    database_cursor,
+    rollback,
+)
 
 
 class ReservationDAO:
     def __init__(
-        self, connection_factory: Callable[[], MySQLConnection] = get_connection
+        self, connection_factory: ConnectionFactory = get_connection
     ) -> None:
         self._connection_factory = connection_factory
 
     @staticmethod
-    def _from_row(row: dict[str, object]) -> Reservation:
-        booked_at = row["booked_at"]
-        if not isinstance(booked_at, datetime):
-            raise RuntimeError("La base de datos devolvió una fecha de reserva inválida.")
+    def _from_row(row: DatabaseRow) -> Reservation:
+        booked_at = as_datetime(row["booked_at"])
         return Reservation(
             user_id=int(row["user_id"]),
             package_id=int(row["package_id"]),
@@ -35,8 +37,8 @@ class ReservationDAO:
 
     @staticmethod
     def _fetch_reservation(
-        cursor: MySQLCursorDict, reservation_id: int
-    ) -> dict[str, object]:
+        cursor: DatabaseCursor, reservation_id: int
+    ) -> DatabaseRow:
         cursor.execute(
             "SELECT reservation_id, user_id, package_id, booked_at, travelers, "
             "unit_price, status FROM reservations "
@@ -75,8 +77,8 @@ class ReservationDAO:
                 package = cursor.fetchone()
                 if package is None:
                     raise NotFoundError("No se encontró el paquete solicitado.")
-                start_date = package["start_date"]
-                if not isinstance(start_date, date) or start_date <= date.today():
+                start_date = as_date(package["start_date"])
+                if start_date <= date.today():
                     raise ValueError("No se puede reservar un paquete que ya comenzó.")
                 available = int(package["available_slots"])
                 if travelers > available:
@@ -183,8 +185,8 @@ class ReservationDAO:
                     package = cursor.fetchone()
                     if package is None:
                         raise NotFoundError("No se encontró el paquete de la reserva.")
-                    start_date = package["start_date"]
-                    if not isinstance(start_date, date) or start_date <= date.today():
+                    start_date = as_date(package["start_date"])
+                    if start_date <= date.today():
                         raise ValueError("No se puede reactivar una reserva ya iniciada.")
                     if int(package["available_slots"]) < travelers:
                         raise AvailabilityError(
