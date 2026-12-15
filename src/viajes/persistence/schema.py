@@ -37,7 +37,7 @@ CREATE_TABLES_SQL = (
         CONSTRAINT chk_destinations_name CHECK (CHAR_LENGTH(TRIM(name)) > 0),
         CONSTRAINT chk_destinations_country CHECK (CHAR_LENGTH(TRIM(country)) > 0)
     ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4
-      COLLATE utf8mb4_unicode_ci
+    COLLATE utf8mb4_unicode_ci
     """,
     """
     CREATE TABLE IF NOT EXISTS travel_packages (
@@ -54,7 +54,7 @@ CREATE_TABLES_SQL = (
         CONSTRAINT chk_packages_price CHECK (unit_price > 0),
         CONSTRAINT chk_packages_slots CHECK (available_slots >= 0)
     ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4
-      COLLATE utf8mb4_unicode_ci
+    COLLATE utf8mb4_unicode_ci
     """,
     """
     CREATE TABLE IF NOT EXISTS package_destinations (
@@ -68,7 +68,7 @@ CREATE_TABLES_SQL = (
             FOREIGN KEY (destination_id) REFERENCES destinations (destination_id)
             ON DELETE RESTRICT
     ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4
-      COLLATE utf8mb4_unicode_ci
+    COLLATE utf8mb4_unicode_ci
     """,
     """
     CREATE TABLE IF NOT EXISTS reservations (
@@ -95,7 +95,7 @@ CREATE_TABLES_SQL = (
         CONSTRAINT chk_reservations_status
             CHECK (status IN ('confirmed', 'cancelled'))
     ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4
-      COLLATE utf8mb4_unicode_ci
+    COLLATE utf8mb4_unicode_ci
     """,
 )
 TABLE_NAMES = (
